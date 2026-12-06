@@ -96,12 +96,19 @@ CTRL_PORT = 19097
 DNS_PORT = 1053
 TUN_DEVICE = "AgyTun"
 
-# 默认要代理由两个软件：Antigravity IDE 本体，以及 E:\Antigravity Tools 里的
-# antigravity-tools.exe（WebView2 外壳）和它拉起的 antigravity-server.exe
+# 默认要代理由两个软件：Antigravity IDE 本体及其拉起的 agy.exe / language_server，
+# 以及 Antigravity Tools 的 antigravity-tools.exe 与 antigravity-server.exe
 DEFAULT_PROCS = (
     "Antigravity IDE.exe",
+    "Antigravity.exe",
+    "agy.exe",
+    "language_server_windows_x64.exe",
     "antigravity-tools.exe",
     "antigravity-server.exe",
+)
+LEGACY_DEFAULT_PROCS = (
+    ("antigravity ide.exe",),
+    ("antigravity ide.exe", "antigravity-tools.exe", "antigravity-server.exe"),
 )
 DEFAULT_PROC = DEFAULT_PROCS[0]
 DEFAULT_PROC_TEXT = ", ".join(DEFAULT_PROCS)
@@ -116,11 +123,19 @@ TEST_TARGETS = (
     "https://cp.cloudflare.com/generate_204",
 )
 
-# 目标进程需要访问的域名（用于 Google 账号登录、扩展市场等不经该进程发出的请求）
+# 目标进程需要访问的域名（用于 Google 账号登录、网页验证、扩展市场等）
 SERVER_DOMAINS = [
-    # Antigravity 本体
+    # Antigravity 本体与 AI 接口
     "antigravity.google",
-    # Google 账号登录（OAuth / 登录态 / 同步）
+    "antigravity.dev",
+    "goog",
+    "deepmind.google",
+    "gemini.google.com",
+    "aistudio.google.com",
+    "cloudcode-pa.googleapis.com",
+    "daily-cloudcode-pa.googleapis.com",
+    "generativelanguage.googleapis.com",
+    # Google 账号登录（OAuth / 登录态 / 同步 / 验证码）
     "accounts.google.com",
     "account.google.com",
     "myaccount.google.com",
@@ -128,18 +143,29 @@ SERVER_DOMAINS = [
     "www.googleapis.com",
     "identitytoolkit.googleapis.com",
     "securetoken.googleapis.com",
-    "accounts.google.com.hk",
     "googleapis.com",
-    # 静态资源 / 用户内容
+    "google.com",
+    "google.com.hk",
+    "google.com.tw",
+    "google.co.jp",
+    "recaptcha.net",
+    "withgoogle.com",
+    "pki.goog",
+    "1e100.net",
+    # 静态资源 / 头像 / 用户内容
     "googleusercontent.com",
     "gstatic.com",
-    "google.com",
+    "ggpht.com",
     "gvt1.com",
     "gvt2.com",
+    "gvt3.com",
+    "youtube.com",
+    "ytimg.com",
     # 扩展市场 / 代码托管
     "open-vsx.org",
     "github.com",
     "githubusercontent.com",
+    "githubassets.com",
 ]
 
 CREATE_NO_WINDOW = 0x08000000
@@ -1870,7 +1896,18 @@ def build_config(section, names, proc_names, include_domains, has_geosite,
     add("rules:")
     for p in proc_names:
         add("  - PROCESS-NAME,%s,%s" % (p, group))
+    # 兜底按安装路径匹配 Antigravity IDE / Antigravity Tools / .gemini 下的所有子进程
+    add(r"  - PROCESS-PATH-REGEX,(?i).*[/\\]Antigravity( IDE| Tools)?[/\\].*,%s" % group)
+    add(r"  - PROCESS-PATH-REGEX,(?i).*[/\\]\.gemini[/\\]bin[/\\].*,%s" % group)
     if include_domains:
+        # 屏蔽 Google 系 QUIC (UDP 443)，强制浏览器走 TCP TLS 代理，避免谷歌账号网页加载卡顿/半残
+        if has_geosite:
+            add("  - AND,((NETWORK,UDP),(DST-PORT,443),(GEOSITE,google)),REJECT")
+        for qd in ("google.com", "googleapis.com", "gstatic.com", "googleusercontent.com"):
+            add("  - AND,((NETWORK,UDP),(DST-PORT,443),(DOMAIN-SUFFIX,%s)),REJECT" % qd)
+        if has_geosite:
+            add("  - GEOSITE,google,%s" % group)
+            add("  - GEOSITE,github,%s" % group)
         for d in SERVER_DOMAINS:
             add("  - DOMAIN-SUFFIX,%s,%s" % (d, group))
     add("  - GEOIP,CN,DIRECT")
@@ -2702,11 +2739,11 @@ class AgyProxyApp(tk.Tk):
 
         proc = (data.get("proc_name") or "").strip()
         if proc:
-            old = [p.strip().lower() for p in re.split(r"[,，;；\n]", proc) if p.strip()]
-            if old == [DEFAULT_PROCS[0].lower()]:
-                # 老版本默认值只有 IDE，升级成新默认（带上 Antigravity Tools）
+            old = tuple(p.strip().lower() for p in re.split(r"[,，;；\n]", proc) if p.strip())
+            if old in LEGACY_DEFAULT_PROCS:
+                # 旧版默认列表自动升级，补全 agy.exe / Antigravity.exe / language_server
                 self.proc_var.set(DEFAULT_PROC_TEXT)
-                self.log("[配置] 代理进程已升级为默认列表：%s" % DEFAULT_PROC_TEXT)
+                self.log("[配置] 代理进程已升级为最新默认列表：%s" % DEFAULT_PROC_TEXT)
             else:
                 self.proc_var.set(proc)
         if data.get("core_path"):
